@@ -311,16 +311,18 @@ def test_reversibility_of_the_small_network_is_fva_s(curr_solver, compress):
 def test_reversibility_matches_fva_on_the_test_models(curr_solver, model_core, ecoli_core, witnesses, monkeypatch):
     """With and without the witness LPs before the per-direction LPs, no direction FVA finds is
     missed, and no direction is reported that a bound forbids. GLPK's vertices overshoot zero by
-    ~1e-10, so with GLPK a reversible reaction can keep a direction only the network blocks."""
+    ~1e-10, in its FVA as well, so a miss counts only for FVA fluxes beyond 1e-6, and with GLPK a
+    reversible reaction can keep a direction only the network blocks."""
     import straindesign.speedy_fva as sf
     if not witnesses:
         monkeypatch.setattr(sf, '_REV_PREPASS_PROBE', 0)
     for model in (ecoli_core, model_core):
-        fva = _directions_from_fva(sf.speedy_fva(model.copy(), solver=curr_solver))
+        limits = sf.speedy_fva(model.copy(), solver=curr_solver)
+        fva, clear = _directions_from_fva(limits), _directions_from_fva(limits, tol=1e-6)
         rev = sf.fast_reversibility(model.copy(), solver=curr_solver, threads=1)
-        missed = [r for r in fva if (fva[r][0] and not rev[r][0]) or (fva[r][1] and not rev[r][1])]
-        extra = [r for r in fva if rev[r] != fva[r] and r not in missed]
-        assert not missed
+        missed = [r for r in fva if (clear[r][0] and not rev[r][0]) or (clear[r][1] and not rev[r][1])]
+        extra = [r for r in fva if (rev[r][0] and not fva[r][0]) or (rev[r][1] and not fva[r][1])]
+        assert not missed, [(r, rev[r], limits.at[r, 'minimum'], limits.at[r, 'maximum']) for r in missed]
         if curr_solver == GLPK:
             bounds = {r.id: (r.lower_bound, r.upper_bound) for r in model.reactions}
             assert all(bounds[r][0] < 0 < bounds[r][1] for r in extra), extra
