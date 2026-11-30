@@ -416,3 +416,28 @@ def test_count_of_spared_atoms_follows_the_blocked_set():
             X, spared = X | new, res[1]
             for j, C in enumerate(enum.N):
                 assert sum(((spared[k] >> j) & 1) << k for k in range(_DIGITS)) == (C & ~X).bit_count()
+
+
+def test_gene_given_by_its_id_next_to_named_genes():
+    """A gene without a name is called by its ID; it is a candidate like the named ones."""
+    from .test_24_regressions import _gene_mcs, _gene_sets, _model_two_routes
+    sol = _gene_mcs(_model_two_routes(names=('N1', 'N2', '')), gko_cost={'N1': 1.0, 'N2': 1.0, 'x3': 1.0}, engine='lp')
+    assert _gene_sets(sol) == [['N1', 'N2'], ['N1', 'x3']]
+    sol = _gene_mcs(_model_two_routes(names=('N1', 'N2', 'N3')), gko_cost={'x1': 1.0, 'N2': 2.0, 'N3': 1.0}, engine='lp')
+    assert _gene_sets(sol) == [['N1', 'N2'], ['N1', 'N3']]
+    assert sorted(sol.sd_cost) == [2.0, 3.0]
+
+
+def test_result_of_the_engine_is_saved_loaded_and_merged(curr_solver, model_small_example, tmp_path):
+    modules = [sd.SDModule(model_small_example, SUPPRESS, constraints=["R3 - 0.5 R1 <= 0.0", "R2 <= 0", "R1 >= 0.1"])]
+    sol = sd.compute_strain_designs(model_small_example,
+                                    sd_modules=modules,
+                                    max_cost=4,
+                                    solution_approach=POPULATE,
+                                    solver=curr_solver,
+                                    engine='lp')
+    assert len(sol.reaction_sd) > 0
+    sol.save(str(tmp_path / 'designs.pkl'))
+    loaded = sd.SDSolutions.load(str(tmp_path / 'designs.pkl'))
+    assert _sets(loaded) == _sets(sol)
+    assert {tuple(d) for d in _sets(sol + sol)} == {tuple(d) for d in _sets(sol)}

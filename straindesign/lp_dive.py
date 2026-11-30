@@ -955,6 +955,7 @@ class OptSearch:
         self.layer, self.objective, self.max_cost = layer, objective, max_cost
         self.rng = random.Random(seed)
         self.base = getattr(objective, 'start', None)
+        self.threshold = None  # the one in force
         self.ds = DiveSearch(layer, list(modules) + objective.modules, max_cost, seed=seed, time_limit=time_limit, **dive_kw)
         self.restarts = restarts
         self.trace = []  # (seconds, value, cost) after each accepted move
@@ -963,7 +964,17 @@ class OptSearch:
         return self.objective.value(self.layer.X(z))
 
     def _set(self, t):
+        falls = (-np.inf if t is None else t) < (-np.inf if self.threshold is None else self.threshold)
+        self.threshold = t
         self.objective.set_threshold(t)
+        if falls:
+            # an objective keeps the bounds that stand while its threshold rises, as it does in
+            # the enumeration. Here it also comes down again, and then none of them stands.
+            for mod in self.objective.modules:
+                facts = getattr(mod, 'bfacts', None)
+                if facts is not None:
+                    facts.clear_lower()
+                    facts.clear_upper()
 
     def _check(self, z, X=None):
         return self.ds.oracle.check(self.layer.X(z) if X is None else X)
@@ -1018,7 +1029,12 @@ class OptSearch:
     def local_search(self, z, val, t0):
         while not self.ds._time_up():
             self._set(val + _IMPROVE * max(1.0, abs(val)))
-            z2 = self._improving(z)
+            try:
+                z2 = self._improving(z)
+            except _Stop as stop:
+                if not getattr(stop, 'proven', False):
+                    raise
+                z2 = None  # no set of interventions reaches a higher value
             if z2 is None:
                 break
             v2 = self.value(z2)

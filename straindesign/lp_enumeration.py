@@ -1966,7 +1966,8 @@ def _atoms_and_layer(model, ko_cost, gko_cost, max_cost, gene_key, ki_cost=None,
     r_index = {r: len(gko_cost) + i for i, r in enumerate(ko_cost)}
     k_index = {r: n_ko + i for i, r in enumerate(ki_cost)}
     if gene_key != 'id':
-        index = {g.id: index[getattr(g, gene_key)] for g in model.genes if getattr(g, gene_key) in index}
+        # a gene without a name is called by its ID next to the named ones
+        index = {g.id: index[getattr(g, gene_key) or g.id] for g in model.genes if (getattr(g, gene_key) or g.id) in index}
     formulas, atom_rxn = [], []
     for j, r in enumerate(model.reactions):
         # a reaction is blocked by its own knockout or by the genes of its rule, whichever applies

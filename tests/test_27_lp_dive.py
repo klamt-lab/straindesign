@@ -309,3 +309,21 @@ def test_searches_side_by_side(model_small_example):
     assert sol.status == OPTIMAL and designs
     _check_valid_minimal(model_small_example, SPEC_SP, designs, False)
     assert sol._lp_enum.stat['seed'] in (3, 4)  # the seeds of the two searches
+
+
+@pytest.mark.parametrize('case', ['every reaction essential', 'the candidate left is blocked', 'no candidate given'])
+def test_wild_type_is_the_design_where_nothing_can_be_done(curr_solver, case):
+    """An optimisation problem without a usable candidate: the search raises the value asked for,
+    finds that no set of interventions reaches it, and comes back to the wild type."""
+    from .test_24_regressions import _problem_without_candidates
+    model, modules, kw = _problem_without_candidates(case)
+    sol = sd.compute_strain_designs(model,
+                                    sd_modules=modules,
+                                    max_cost=1,
+                                    solution_approach=ANY,
+                                    compress=False,
+                                    solver=curr_solver,
+                                    engine='lp',
+                                    **kw)
+    assert sol.status == OPTIMAL
+    assert sol.reaction_sd == [{}]
