@@ -97,7 +97,7 @@ class SDProblem:
     """
 
     def __init__(self, model: Model, sd_modules: List[SDModule], *args, **kwargs):
-        allowed_keys = {KOCOST, KICOST, SOLVER, MAX_COST, 'M', 'essential_kis', SEED, MILP_THREADS, 'dual_tilt'}
+        allowed_keys = {KOCOST, KICOST, SOLVER, MAX_COST, 'M', 'essential_kis', SEED, MILP_THREADS, 'dual_tilt', EXTRA_COSTS}
         # set all keys passed in kwargs
         for key, value in dict(kwargs).items():
             if key in allowed_keys:
@@ -238,6 +238,21 @@ class SDProblem:
                 _rows[_k, _i] = -1.0
             self.A_ineq = sparse.vstack((self.A_ineq, _rows.tocsr()), format='csr')
             self.b_ineq = list(self.b_ineq) + [-1.0] * len(_ess)
+
+        # Budgets on groups of interventions: weights . z <= cap, one row per group. Like the rows
+        # above they involve z alone and are appended after link_z, so neither the bounding LPs
+        # nor the verification of a design sees them.
+        if self.extra_costs:
+            _pos = {r.id: i for i, r in enumerate(model.reactions)}
+            _rows = sparse.lil_matrix((len(self.extra_costs), self.A_ineq.shape[1]))
+            for _k, (_weights, _cap) in enumerate(self.extra_costs):
+                for _r, _w in _weights.items():
+                    if _r not in _pos:
+                        raise Exception('The ' + EXTRA_COSTS + ' entry ' + str(_weights) + ' names ' + str(_r) +
+                                        ', which is no reaction of the model.')
+                    _rows[_k, _pos[_r]] = float(_w)
+            self.A_ineq = sparse.vstack((self.A_ineq, _rows.tocsr()), format='csr')
+            self.b_ineq = list(self.b_ineq) + [float(_cap) for _, _cap in self.extra_costs]
 
         # if there are only mcs modules, minimize the knockout costs,
         # otherwise use objective function(s) from modules
