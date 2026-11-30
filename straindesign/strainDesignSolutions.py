@@ -112,6 +112,7 @@ class SDSolutions(object):
         state = self.__dict__.copy()
         state['_model'] = None
         state['_cmp_model'] = None
+        state.pop('_lp_enum', None)  # the LP engine's search object holds live solver models
         meta = state.get('_expansion_meta')
         if meta:
             meta = dict(meta)
