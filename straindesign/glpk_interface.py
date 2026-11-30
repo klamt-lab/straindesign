@@ -241,7 +241,7 @@ class GLPK_MILP_LP():
             min_cx = -inf if status == UNBOUNDED else nan
             return x, min_cx, status
         except:
-            logging.error('Error while running GLPK.')
+            logging.error('Error while running GLPK.', exc_info=True)
             min_cx = nan
             x = [nan] * glp_get_num_cols(self.glpk)
             return x, min_cx, ERROR
@@ -263,7 +263,7 @@ class GLPK_MILP_LP():
                 return round(opt, 12)  # workaround, round to 12 decimals
             return -inf if status == UNBOUNDED else nan
         except:
-            logging.error('Error while running GLPK.')
+            logging.error('Error while running GLPK.', exc_info=True)
             return nan
 
     def populate(self, pool_limit) -> Tuple[List, float, float]:
@@ -321,7 +321,7 @@ class GLPK_MILP_LP():
                 # glp_del_rows(self.glpk,totrows-numrows,delrows)
                 return sols, min_cx, status
         except:
-            logging.error('Error while running GLPK.')
+            logging.error('Error while running GLPK.', exc_info=True)
             x = []
             min_cx = nan
             return x, min_cx, ERROR
