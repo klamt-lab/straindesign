@@ -326,9 +326,7 @@ def _extra_costs_in_use(model, extra_costs, gene_kos, use_names, id_prefixed, na
 
     A key is a reaction ID or, in gene mode, a gene: by its ID or its name, also in the form it
     had before a digit-leading ID or name was prefixed. A gene goes by its name if the gene
-    pseudoreactions carry names (``use_names``) and by its ID otherwise. Weights and budgets
-    must not be negative: a budget then also holds for every subset of a design that meets it,
-    which the search for minimal designs relies on."""
+    pseudoreactions carry names (``use_names``) and by its ID otherwise."""
     if not extra_costs:
         return []
     by_name = {}
@@ -340,8 +338,12 @@ def _extra_costs_in_use(model, extra_costs, gene_kos, use_names, id_prefixed, na
         if not (isinstance(entry, (tuple, list)) and len(entry) == 2 and isinstance(entry[0], dict)):
             raise Exception(EXTRA_COSTS + ' takes pairs (weights, budget) with a dict of weights, not ' + str(entry) + '.')
         weights, budget = entry
-        if budget is None or not budget >= 0 or any(not w >= 0 for w in weights.values()):
-            raise Exception('Weights and budget of the ' + EXTRA_COSTS + ' entry ' + str(entry) + ' must not be negative.')
+        try:
+            numbers = np.isfinite([float(budget)] + [float(w) for w in weights.values()]).all()
+        except (TypeError, ValueError):
+            numbers = False
+        if not numbers:
+            raise Exception('Weights and budget of the ' + EXTRA_COSTS + ' entry ' + str(entry) + ' must be finite numbers.')
         resolved = {}
         for key, weight in weights.items():
             if model.reactions.has_id(key):
@@ -503,11 +505,16 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             intervention cost factors may be defined through ki_cost, ko_cost, gki_cost, gko_cost and reg_cost.
 
         extra_costs (optional (list of tuples)): (Default: None)
-            Budgets on groups of interventions, in addition to max_cost. Each entry is a pair
-            (weights, budget): weights is a dict that gives a non-negative weight to reactions and, in gene
-            mode, genes (by ID or name), and the weights of the interventions a strain design makes among them
-            may sum up to at most budget. E.g.: extra_costs=[({'R1': 1, 'R2': 1, 'R3': 1}, 2)] admits at most
-            two interventions among R1, R2 and R3. An entry that is no intervention candidate has no effect.
+            Linear constraints on the interventions of a strain design, in addition to max_cost. Each entry is
+            a pair (weights, budget): weights is a dict that gives a weight to reactions and, in gene mode, genes
+            (by ID or name), and the weights of the interventions a strain design makes among them must sum up
+            to at most budget. E.g.: extra_costs=[({'R1': 1, 'R2': 1, 'R3': 1}, 2)] admits at most two
+            interventions among R1, R2 and R3. Negative weights turn the constraint around:
+            ({'R1': -1, 'R2': -1, 'R3': -1}, -2) asks for at least two of the three, and ({'R2': 1, 'R1': -1}, 0)
+            admits the intervention on R2 only together with the one on R1. A strain design is then minimal
+            among the sets of interventions that fulfil the modules and these constraints: none of its
+            interventions can be left out without violating one of them. An entry that cannot be made (no
+            intervention candidate, or removed by the preprocessing) counts as not made.
             The reactions and genes named here are not lumped with others by the network compression.
             Regulatory interventions cannot be named, and all intervention costs must be positive.
 
@@ -733,6 +740,10 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
     orig_extra_costs = deepcopy(kwargs.get(EXTRA_COSTS)) or None
     extra_costs = _extra_costs_in_use(model, kwargs.get(EXTRA_COSTS), kwargs['gene_kos'], has_gene_names, id_prefixed, name_prefixed)
     extra_cost_ids = {k for weights, _ in extra_costs for k in weights}
+    # With weights and budgets that are not negative, a constraint also holds for every subset of
+    # a set of interventions that meets it. A negative weight or budget gives that up: an
+    # intervention can then be what makes a set of interventions admissible.
+    extra_costs_need_interventions = any(budget < 0 or any(w < 0 for w in weights.values()) for weights, budget in extra_costs)
     if extra_costs:
         costs = [uncmp_ko_cost, uncmp_ki_cost, uncmp_reg_cost] + ([uncmp_gko_cost, uncmp_gki_cost] if kwargs['gene_kos'] else [])
         if any(c <= 0.0 for d in costs for c in d.values()):
@@ -937,8 +948,12 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             num_genes = len(cmp_model.genes)
             num_gpr = len([True for r in cmp_model.reactions if r.gene_reaction_rule])
             logging.info('Preprocessing GPR rules (' + str(num_genes) + ' genes, ' + str(num_gpr) + ' gpr rules).')
-            # removing irrelevant genes will also remove essential reactions from the list of knockable genes
-            uncmp_gko_cost = reduce_model_gprs(cmp_model, essential_reacs, uncmp_gki_cost, uncmp_gko_cost)
+            # removing irrelevant genes will also remove essential reactions from the list of knockable genes.
+            # A gene that only serves essential reactions is in no design that could do without it,
+            # but an extra constraint may ask for just such an intervention (the knockout of a gene
+            # together with the knock-in of another one that takes over): then every gene stays.
+            if not extra_costs_need_interventions:
+                uncmp_gko_cost = reduce_model_gprs(cmp_model, essential_reacs, uncmp_gki_cost, uncmp_gko_cost)
         simplify_model_gprs(cmp_model)
         if compress_gpr and (len(cmp_model.genes) < num_genes or
                              len([True for r in cmp_model.reactions if r.gene_reaction_rule]) < num_gpr):
@@ -1085,6 +1100,10 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         # unless it pays, so knocking it alone may break the protected region. Leave it to the MILP.
         if cmp_ki_cost:
             size1_mcs_knockable = set()
+        # A single knockout that fulfils the modules may need company to meet an extra constraint,
+        # so it has to stay a candidate. Leave it to the MILP.
+        if extra_costs_need_interventions:
+            size1_mcs_knockable = set()
         if size1_mcs_knockable:
             cmp_size1_mcs = [{r: -1} for r in size1_mcs_knockable]
             logging.info('  Found ' + str(len(cmp_size1_mcs)) + ' size-1 MCS via SUPPRESS FVA.')
@@ -1132,6 +1151,17 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         present = set(cmp_model.reactions.list_attr('id'))
         cmp_extra_costs = [({k: w for k, w in weights.items() if k in present}, budget) for weights, budget in extra_costs]
         kwargs_milp.update({EXTRA_COSTS: cmp_extra_costs})
+        # the least a constraint can sum up to is reached with every candidate of negative weight
+        candidates = set(cmp_ko_cost) | set(cmp_ki_cost)
+        for (weights, budget), entry in zip(cmp_extra_costs, orig_extra_costs):
+            if sum(w for k, w in weights.items() if w < 0 and k in candidates) > budget + 1e-9 * max(1.0, abs(budget)):
+                logging.warning('No set of interventions meets the ' + EXTRA_COSTS + ' entry ' + str(entry) + '. No strain design exists.')
+                setup = {MODEL_ID: orig_model.id, MAX_COST: kwargs[MAX_COST], SOLVER: kwargs[SOLVER]}
+                setup.update({MODULES: orig_sd_modules, KOCOST: orig_ko_cost, KICOST: orig_ki_cost, REGCOST: orig_reg_cost})
+                setup[EXTRA_COSTS] = orig_extra_costs
+                if kwargs['gene_kos']:
+                    setup.update({GKOCOST: orig_gko_cost, GKICOST: orig_gki_cost})
+                return SDSolutions(orig_model, [], INFEASIBLE, setup)
         # a single knockout the shortcut found is a design only within every budget; one beyond
         # a budget can be in no design, so it stays out of the MILP either way
         cmp_size1_mcs = [s for s in cmp_size1_mcs if all(sum(w.get(r, 0.0) for r in s) <= budget for w, budget in cmp_extra_costs)]

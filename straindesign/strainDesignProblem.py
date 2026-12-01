@@ -239,9 +239,10 @@ class SDProblem:
             self.A_ineq = sparse.vstack((self.A_ineq, _rows.tocsr()), format='csr')
             self.b_ineq = list(self.b_ineq) + [-1.0] * len(_ess)
 
-        # Budgets on groups of interventions: weights . z <= cap, one row per group. Like the rows
-        # above they involve z alone and are appended after link_z, so neither the bounding LPs
-        # nor the verification of a design sees them.
+        # Constraints on groups of interventions: weights . z <= cap, one row per group. Like the
+        # rows above they involve z alone and are appended after link_z, so the bounding LPs do not
+        # see them. The verification of a design checks them on its interventions.
+        self.intervention_rows = None
         if self.extra_costs:
             _pos = {r.id: i for i, r in enumerate(model.reactions)}
             _rows = sparse.lil_matrix((len(self.extra_costs), self.A_ineq.shape[1]))
@@ -253,6 +254,7 @@ class SDProblem:
                     _rows[_k, _pos[_r]] = float(_w)
             self.A_ineq = sparse.vstack((self.A_ineq, _rows.tocsr()), format='csr')
             self.b_ineq = list(self.b_ineq) + [float(_cap) for _, _cap in self.extra_costs]
+            self.intervention_rows = (_rows.tocsr()[:, :len(model.reactions)], np.array([float(_cap) for _, _cap in self.extra_costs]))
 
         # if there are only mcs modules, minimize the knockout costs,
         # otherwise use objective function(s) from modules

@@ -220,6 +220,14 @@ class SDMILP(SDProblem, MILP_LP):
                          solver=self.solver,
                          seed=self.seed,
                          milp_threads=self.milp_threads)
+        self._exclusions = []  # (columns, coefficients, right-hand side) of the rows that exclude designs
+        if self.solver == SCIP and self.intervention_rows is not None and self.num_z:
+            # The constraints on groups of interventions are never edited. SCIP has to check them
+            # also when exclusion constraints have fixed all of their variables, which it does
+            # for the rows added here.
+            rows, caps = self.intervention_rows
+            cols = self._z_orig_indices if self._z_orig_indices is not None else list(range(rows.shape[1]))
+            self.backend.add_checked_ineq_constraints(rows[:, cols], caps)
 
     def _wild_type_alone(self, solution_approach):
         """Solution of a problem that has no intervention variable.
@@ -323,12 +331,14 @@ class SDMILP(SDProblem, MILP_LP):
                 A_ineq.resize((1, self.A_ineq.shape[1]))
                 b_ineq = -1
                 self.add_ineq_constraints(A_ineq, [b_ineq])
+                self._exclusions.append((A_ineq.indices.copy(), A_ineq.data.copy(), b_ineq))
             # a single intervention can be switched off outright, but only while no free
             # intervention could join it to form a design that is not dominated by this one
             elif z[i].nnz == 1 and not free:
                 interv_idx = int(z[i].indices[0])
                 self.z_non_targetable[interv_idx] = True
                 self.set_ub([[interv_idx, 0.0]])
+                self._exclusions.append((np.array([interv_idx]), np.array([1.0]), 0.0))
             # otherwise, introduce integer cut constraint
             else:
                 A_ineq = z[i].copy()
@@ -340,6 +350,7 @@ class SDMILP(SDProblem, MILP_LP):
                         A_ineq[0, j] = -1.0
                     A_ineq = A_ineq.tocsr()
                 self.add_ineq_constraints(A_ineq, [b_ineq])
+                self._exclusions.append((A_ineq.indices.copy(), A_ineq.data.copy(), b_ineq))
 
     def _set_anchor(self, new, why, log=True):
         """Move the Farkas anchor of the MILP's anchor rows to -new (CPLEX, Gurobi); exact for any
@@ -414,6 +425,7 @@ class SDMILP(SDProblem, MILP_LP):
             A_row.resize((1, self.A_ineq.shape[1]))
             b_ineq = n_active - 1
             self.add_ineq_constraints(A_row, [b_ineq])
+            self._exclusions.append((A_row.indices.copy(), A_row.data.copy(), b_ineq))
 
     def sd2dict(self, sol, *args) -> Dict:
         """Translate binary solution vector to dictionary for human-readable output"""
@@ -436,7 +448,27 @@ class SDMILP(SDProblem, MILP_LP):
         """Solve MILP, and return only binary variables rounded to 5 decimals (should return ints)"""
         x, opt, status = self.solve()
         z = sparse.csr_matrix([round(x[i], 5) for i in self.idx_z])
+        if status in [OPTIMAL, TIME_LIMIT_W_SOL] and self._nothing_left(z):
+            status = INFEASIBLE
         return z, x, opt, status
+
+    def _nothing_left(self, z):
+        """SCIP only: the solver returned a point that a row on the interventions rules out.
+
+        SCIP's presolve drops a row that is open to edits once all of its variables are fixed,
+        without checking it. A returned point that violates an exclusion constraint or a constraint
+        on a group of interventions is how that shows: the fixed variables contradict the row, so
+        the problem has no solution any more and the search is over."""
+        if self.solver != SCIP:
+            return False
+        made = np.ravel(z.toarray()) != 0
+        if any(coef @ made[cols] > rhs + 1e-9 for cols, coef, rhs in self._exclusions):
+            return True
+        if self.intervention_rows is None:
+            return False
+        rows, caps = self.intervention_rows
+        made = np.ravel(self._expand_z_to_orig(z).toarray()) != 0
+        return bool(np.any(rows @ made > caps + 1e-9 * np.maximum(1.0, np.abs(caps))))
 
     def populateZ(self, n) -> Tuple[List, int]:
         """Populate MILP, and return only binary variables rounded to 5 decimals (should return ints)"""
@@ -457,7 +489,9 @@ class SDMILP(SDProblem, MILP_LP):
                 if indices not in unique_columns:
                     unique_columns.append(indices)
                     unique_row_indices.append(row_idx)
-            z = z[unique_row_indices]
+            z = z[[i for i in unique_row_indices if not self._nothing_left(z[i])]]
+            if z.shape[0] == 0:
+                status = INFEASIBLE
         else:
             z = sparse.csr_matrix((0, self.num_z))
         return z, status
@@ -580,6 +614,13 @@ class SDMILP(SDProblem, MILP_LP):
 
         for i, sol in zip(range(sols_orig.shape[0]), sols_orig):
             sol_row = np.ravel(sol.toarray() if hasattr(sol, 'toarray') else np.asarray(sol))
+            if self.intervention_rows is not None:
+                # the constraints on groups of interventions involve nothing but the interventions
+                rows, caps = self.intervention_rows
+                made = np.zeros(rows.shape[1])
+                made[:len(sol_row)] = sol_row != 0
+                if np.any(rows @ made > caps + 1e-9 * np.maximum(1.0, np.abs(caps))):
+                    continue
             inactive_vars, active_vars = _split(self.cont_MILP.z_map_vars, sol_row)
             inactive_ineqs, active_ineqs = _split(self.cont_MILP.z_map_constr_ineq, sol_row)
             inactive_eqs, active_eqs = _split(self.cont_MILP.z_map_constr_eq, sol_row)
