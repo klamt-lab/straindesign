@@ -957,3 +957,19 @@ def test_protect_outer_minimize(curr_solver):
     x, _, status = milp.solve()
     assert status == OPTIMAL
     assert x[1] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_suppression_still_works_after_many_computations():
+    """LP updates are suppressed around every computation. Python 3.13 stops honouring a newly
+    assigned __getitem__ once a class has been modified 1000 times, so the lookup of a constraint
+    that does not exist yet must not rest on assigning it each time."""
+    from straindesign.networktools import suppress_lp_context, _SOLVER_STUB
+    model = _model_two_supplies()
+    known = model.metabolites[0].id
+    for _ in range(520):
+        for _ in range(20):
+            model.constraints[known]
+        with suppress_lp_context(model):
+            assert model.constraints['not_a_metabolite'] is _SOLVER_STUB
+    with pytest.raises(KeyError):
+        model.constraints['not_a_metabolite']
