@@ -222,12 +222,13 @@ class SDMILP(SDProblem, MILP_LP):
                          milp_threads=self.milp_threads)
         self._exclusions = []  # (columns, coefficients, right-hand side) of the rows that exclude designs
         if self.solver == SCIP and self.intervention_rows is not None and self.num_z:
-            # The constraints on groups of interventions are never edited. SCIP has to check them
-            # also when exclusion constraints have fixed all of their variables, which it does
-            # for the rows added here.
             rows, caps = self.intervention_rows
-            cols = self._z_orig_indices if self._z_orig_indices is not None else list(range(rows.shape[1]))
-            self.backend.add_checked_ineq_constraints(rows[:, cols], caps)
+            if rows.nnz and (rows.data.min() < 0 or caps.min() < 0):
+                # A rule that asks for interventions is never edited. SCIP has to check it also
+                # when exclusion constraints have fixed all of its variables, which it does for
+                # the rows added here. Rules that only limit interventions stay as they are.
+                cols = self._z_orig_indices if self._z_orig_indices is not None else list(range(rows.shape[1]))
+                self.backend.add_checked_ineq_constraints(rows[:, cols], caps)
 
     def _wild_type_alone(self, solution_approach):
         """Solution of a problem that has no intervention variable.
