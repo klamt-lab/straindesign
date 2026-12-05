@@ -171,11 +171,18 @@ def _suppressed_copy(model):
     return new
 
 
-_ORIG_CONTAINER_GETITEM = None  # saved Container.__getitem__
+_ORIG_CONTAINER_GETITEM = None  # optlang's Container.__getitem__, once ours is installed
+_CONTAINER_PERMISSIVE = False  # True while LP updates are suppressed
 
 
-def _permissive_container_getitem(self, item):
-    """Container.__getitem__ that returns a stub instead of raising KeyError."""
+def _container_getitem(self, item):
+    """Container.__getitem__ that returns a stub for a missing key while LP updates are suppressed.
+
+    It is installed once and switched by a flag. Assigning the method anew for every suppression
+    modifies the class each time, and CPython 3.13 stops honouring a new __getitem__ once a class
+    has been modified 1000 times: the lookup then went back to raising KeyError."""
+    if not _CONTAINER_PERMISSIVE:
+        return _ORIG_CONTAINER_GETITEM(self, item)
     try:
         return self._object_list[item]  # int/slice
     except TypeError:
@@ -362,11 +369,12 @@ def _suppress_lp_updates(model):
         Model.copy = _suppressed_copy
 
     # Permissive solver container: return stub for missing keys
-    global _ORIG_CONTAINER_GETITEM
+    global _ORIG_CONTAINER_GETITEM, _CONTAINER_PERMISSIVE
     from optlang.container import Container
-    if Container.__getitem__ is not _permissive_container_getitem:
+    if Container.__getitem__ is not _container_getitem:
         _ORIG_CONTAINER_GETITEM = Container.__getitem__
-        Container.__getitem__ = _permissive_container_getitem
+        Container.__getitem__ = _container_getitem
+    _CONTAINER_PERMISSIVE = True
 
 
 def _restore_lp_updates():
@@ -374,7 +382,7 @@ def _restore_lp_updates():
 
     Safe to call when not suppressed (idempotent).
     """
-    global _ORIG_SLC, _ORIG_SB, _ORIG_OSLC, _ORIG_COBRA, _ORIG_CONTAINER_GETITEM
+    global _ORIG_SLC, _ORIG_SB, _ORIG_OSLC, _ORIG_COBRA, _CONTAINER_PERMISSIVE
     if _ORIG_SLC is not None:
         cls, method = _ORIG_SLC
         cls.set_linear_coefficients = method
@@ -390,10 +398,7 @@ def _restore_lp_updates():
     for cls, attr_name, original in _ORIG_COBRA:
         setattr(cls, attr_name, original)
     _ORIG_COBRA = []
-    if _ORIG_CONTAINER_GETITEM is not None:
-        from optlang.container import Container
-        Container.__getitem__ = _ORIG_CONTAINER_GETITEM
-        _ORIG_CONTAINER_GETITEM = None
+    _CONTAINER_PERMISSIVE = False
 
 
 def _is_lp_suppressed():

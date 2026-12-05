@@ -298,13 +298,14 @@ class SCIP_MILP(pso.Model):
         # SCIP_PARAMEMPHASIS_PHASEIMPROVE= 8,        /**< improvement phase settings during 3-phase solving approach */
         # SCIP_PARAMEMPHASIS_PHASEPROOF  = 9         /**< proof phase settings during 3-phase solving approach */
 
-    def _add_rows(self, A, b, sense):
+    def _add_rows(self, A, b, sense, modifiable=True):
         """Add the rows of A ~ b to the model, one expression per row.
 
         Args:
             A (sparse matrix): coefficient matrix, one row per constraint
             b (list of float): right hand side
             sense (str): '<=' or '=='
+            modifiable (bool): the row may be edited later
 
         Returns:
             (list): the constraint handles, in row order
@@ -317,7 +318,7 @@ class SCIP_MILP(pso.Model):
             e = pso.scip.Expr({self.trms[j]: float(d) for j, d in zip(indices[start:end], data[start:end])})
             rhs = float(b[i])
             f = pso.scip.ExprCons(e, lhs=rhs, rhs=rhs) if sense == '==' else pso.scip.ExprCons(e, lhs=None, rhs=rhs)
-            rows.append(self.addCons(f, modifiable=True))
+            rows.append(self.addCons(f, modifiable=modifiable))
         return rows
 
     def solve(self) -> Tuple[List, float, float]:
@@ -594,6 +595,15 @@ class SCIP_MILP(pso.Model):
         """
         self.freeTransform()
         self.constr += self._add_rows(A_ineq, b_ineq, '<=')
+
+    def add_checked_ineq_constraints(self, A_ineq, b_ineq):
+        """Add inequality constraints A_ineq * x <= b_ineq that are never edited afterwards.
+
+        SCIP's presolve drops a row that is open to edits once all of its variables are fixed,
+        without checking it. A row added here is checked in that case as well.
+        """
+        self.freeTransform()
+        self._add_rows(A_ineq, b_ineq, '<=', modifiable=False)
 
     def add_eq_constraints(self, A_eq, b_eq):
         """Add equality constraints to the model
