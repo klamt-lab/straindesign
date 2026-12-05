@@ -1,4 +1,4 @@
-"""Constraints on groups of interventions (extra_costs).
+"""Constraints on groups of interventions (intervention_rules).
 
 A budget with non-negative weights also holds for every subset of a design that meets it. The
 minimal designs under such budgets are therefore the minimal designs without them that stay within
@@ -83,7 +83,7 @@ def test_budgets_keep_the_cut_sets_that_meet_them(curr_solver, e_coli_core, gene
     # half of the genes are named by their IDs, the designs call them by their names
     ids = {g.name: g.id for g in e_coli_core.genes if g.name}
     budgets = _groups_from(free, alias=lambda key: ids.get(key, key))
-    solution = _growth_cut_sets(e_coli_core, curr_solver, genes, compress, extra_costs=budgets)
+    solution = _growth_cut_sets(e_coli_core, curr_solver, genes, compress, intervention_rules=budgets)
     names = [({
         ({
             v: k for k, v in ids.items()
@@ -93,7 +93,7 @@ def test_budgets_keep_the_cut_sets_that_meet_them(curr_solver, e_coli_core, gene
     assert solution.status == OPTIMAL
     assert 0 < len(expected) < len(free)
     assert _designs(solution, genes) == expected
-    assert solution.sd_setup[EXTRA_COSTS] == budgets
+    assert solution.sd_setup[INTERVENTION_RULES] == budgets
 
 
 @pytest.mark.parametrize('approach', [ANY, BEST])
@@ -102,7 +102,7 @@ def test_single_designs_stay_within_the_budgets(curr_solver, e_coli_core, approa
         pytest.skip('takes minutes on this problem')
     free = _designs(_growth_cut_sets(e_coli_core, curr_solver, False))
     budgets = _groups_from(free)
-    solution = _growth_cut_sets(e_coli_core, curr_solver, False, extra_costs=budgets, solution_approach=approach, max_solutions=5)
+    solution = _growth_cut_sets(e_coli_core, curr_solver, False, intervention_rules=budgets, solution_approach=approach, max_solutions=5)
     assert solution.status == OPTIMAL
     assert _designs(solution) and _designs(solution) <= {d for d in free if _within(d, budgets)}
 
@@ -144,7 +144,7 @@ def test_budgets_over_knockouts_knock_ins_genes_and_reactions(curr_solver, model
     free = _designs(sd.compute_strain_designs(model_gpr, solver=curr_solver, compress=compress, **setup), genes=True)
     assert free == {frozenset(d) for d in (['rd_ex'], ['g7', 'g9'], ['g4'], ['g7', 'g5'], ['g8', 'g3'])}
     budgets = [({'g7': 1, 'g8': 1, 'g3': 1}, 1), ({'g9': 1, 'G_g5': 2, 'rd_ex': 1}, 1)]
-    solution = sd.compute_strain_designs(model_gpr, solver=curr_solver, compress=compress, extra_costs=budgets, **setup)
+    solution = sd.compute_strain_designs(model_gpr, solver=curr_solver, compress=compress, intervention_rules=budgets, **setup)
     assert solution.status == OPTIMAL
     assert _designs(solution, genes=True) == {frozenset(d) for d in (['rd_ex'], ['g7', 'g9'], ['g4'])}
 
@@ -193,7 +193,7 @@ def test_budgets_with_reaction_knock_ins(curr_solver, model_weak_coupling, budge
     setup = _weak_coupling_setup(model_weak_coupling)
     free = _designs(sd.compute_strain_designs(model_weak_coupling, solver=curr_solver, compress=compress, **setup))
     assert len(free) == 4
-    solution = sd.compute_strain_designs(model_weak_coupling, solver=curr_solver, compress=compress, extra_costs=budgets, **setup)
+    solution = sd.compute_strain_designs(model_weak_coupling, solver=curr_solver, compress=compress, intervention_rules=budgets, **setup)
     assert solution.status == (OPTIMAL if expected else INFEASIBLE)
     assert _designs(solution) == {frozenset(d) for d in expected} == {d for d in free if _within(d, budgets)}
 
@@ -204,7 +204,7 @@ def test_budget_of_zero_in_an_optimisation_problem_is_a_candidate_less(curr_solv
     modules = [sd.SDModule(model_weak_coupling, OPTKNOCK, inner_objective='r_BM', outer_objective='r_P', constraints=['r_BM >= 0.2'])]
     setup = dict(sd_modules=modules, max_cost=3, max_solutions=20, solution_approach=POPULATE, solver=curr_solver)
     free = _designs(sd.compute_strain_designs(model_weak_coupling, **setup))
-    budgeted = sd.compute_strain_designs(model_weak_coupling, extra_costs=[({'r4': 1}, 0)], **setup)
+    budgeted = sd.compute_strain_designs(model_weak_coupling, intervention_rules=[({'r4': 1}, 0)], **setup)
     without = sd.compute_strain_designs(model_weak_coupling,
                                         ko_cost={r.id: 1 for r in model_weak_coupling.reactions if r.id != 'r4'},
                                         **setup)
@@ -217,23 +217,23 @@ def test_budgets_survive_the_dump_of_the_preprocessed_problem(curr_solver, model
     setup = _weak_coupling_setup(model_weak_coupling)
     budgets = [({'r4': 1, 'r5': 1, 'r9': 1}, 1)]
     dump = str(tmp_path / 'preprocessed.pkl')
-    sd.compute_strain_designs(model_weak_coupling, solver=curr_solver, extra_costs=budgets, dump_preprocessed=dump, **setup)
+    sd.compute_strain_designs(model_weak_coupling, solver=curr_solver, intervention_rules=budgets, dump_preprocessed=dump, **setup)
     solution = sd.compute_strain_designs_from_preprocessed(dump)
     assert solution.status == OPTIMAL
     assert _designs(solution) == {frozenset(d) for d in (['r5', 'r6', 'r7', 'r_Q'], ['r4', 'r6', 'r7', 'r_Q'])}
-    assert solution.sd_setup[EXTRA_COSTS] == budgets
+    assert solution.sd_setup[INTERVENTION_RULES] == budgets
 
 
-@pytest.mark.parametrize('kwargs, message', [(dict(extra_costs=[({
+@pytest.mark.parametrize('kwargs, message', [(dict(intervention_rules=[({
     'r4': 1,
     'no_such_reaction': 1
-}, 1)]), 'no reaction of the model'), (dict(extra_costs=[({
+}, 1)]), 'no reaction of the model'), (dict(intervention_rules=[({
     'r4': 'one'
-}, 1)]), 'finite numbers'), (dict(extra_costs=[({
+}, 1)]), 'finite numbers'), (dict(intervention_rules=[({
     'r4': 1
-}, float('inf'))]), 'finite numbers'), (dict(extra_costs=[{
+}, float('inf'))]), 'finite numbers'), (dict(intervention_rules=[{
     'r4': 1
-}]), 'pairs'), (dict(extra_costs=[({
+}]), 'pairs'), (dict(intervention_rules=[({
     'r4': 1
 }, 1)], ko_cost={
     'r4': 0,
@@ -248,9 +248,9 @@ def test_budgets_that_are_refused(model_weak_coupling, kwargs, message):
 def test_gene_in_a_budget_needs_gene_interventions(model_gpr):
     modules = [sd.SDModule(model_gpr, SUPPRESS, constraints=["1.0 rd_ex >= 1.0 "])]
     with pytest.raises(Exception, match='no reaction of the model'):
-        sd.compute_strain_designs(model_gpr, sd_modules=modules, max_cost=2, extra_costs=[({'g7': 1}, 0)])
+        sd.compute_strain_designs(model_gpr, sd_modules=modules, max_cost=2, intervention_rules=[({'g7': 1}, 0)])
     with pytest.raises(Exception, match='no reaction or gene of the model'):
-        sd.compute_strain_designs(model_gpr, sd_modules=modules, max_cost=2, gene_kos=True, extra_costs=[({'no_such_gene': 1}, 0)])
+        sd.compute_strain_designs(model_gpr, sd_modules=modules, max_cost=2, gene_kos=True, intervention_rules=[({'no_such_gene': 1}, 0)])
 
 
 class _BruteForce:
@@ -316,7 +316,7 @@ def _agrees_with_brute_force(model, modules, max_cost, constraints, solver, comp
                                          solver=solver,
                                          compress=compress,
                                          gene_kos=genes,
-                                         extra_costs=constraints,
+                                         intervention_rules=constraints,
                                          seed=1,
                                          time_limit=120,
                                          **costs)
@@ -544,8 +544,8 @@ def test_constraint_that_no_set_of_interventions_meets(curr_solver, model_weak_c
                                              sd_modules=modules,
                                              max_cost=3,
                                              solver=curr_solver,
-                                             extra_costs=constraints,
+                                             intervention_rules=constraints,
                                              **_WEAK_COSTS)
     assert solution.status == INFEASIBLE and solution.reaction_sd == []
     assert 'No set of interventions meets' in caplog.text
-    assert solution.sd_setup[EXTRA_COSTS] == constraints
+    assert solution.sd_setup[INTERVENTION_RULES] == constraints
