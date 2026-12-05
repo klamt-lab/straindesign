@@ -82,7 +82,7 @@ jobs:
         run: |
           pip install gurobipy
       - name: Install cplex (pip)
-        if: matrix.package-manager == 'pip' && runner.os != 'macOS' && matrix.python-version != '3.13'
+        if: matrix.package-manager == 'pip' && runner.os != 'macOS'
         run: |
           pip install cplex
       - name: Install scip (pip)
@@ -120,7 +120,7 @@ jobs:
         run: |
           micromamba install -c gurobi gurobi
       - name: Install cplex (conda)
-        if: matrix.package-manager == 'conda' && matrix.python-version != '3.13'
+        if: matrix.package-manager == 'conda'
         run: |
           pip install cplex
       - name: Install scip (conda)
