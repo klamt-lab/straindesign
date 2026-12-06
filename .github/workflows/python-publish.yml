@@ -43,16 +43,19 @@ jobs:
         ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
     # The push to main, the PyPI upload and the release cannot be undone, and the upload to the
     # cnapy channel comes last. Check first what would otherwise fail half-way: the Anaconda token
-    # (it expires and can be revoked), the version number, a version PyPI already has, an existing
-    # tag. release-check.yml runs the same script every month.
-    - name: Check the Anaconda token, the version number, PyPI and the tag
+    # (it expires and can be revoked), the version number, a description that would break the
+    # release step, a version PyPI already has, an existing tag. release-check.yml runs the same
+    # script every month.
+    - name: Check the Anaconda token, the version, the description, PyPI and the tag
       env:
         ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
         VERSION: ${{ github.event.inputs.version }}
+        DESCRIPTION: ${{ github.event.inputs.description }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         bash .github/scripts/release_preflight.sh anaconda-token
         bash .github/scripts/release_preflight.sh version "$VERSION"
+        bash .github/scripts/release_preflight.sh description "$DESCRIPTION"
         bash .github/scripts/release_preflight.sh pypi "$VERSION"
         bash .github/scripts/release_preflight.sh tag "$VERSION"
     - name: Print version number

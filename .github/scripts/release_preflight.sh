@@ -8,6 +8,7 @@
 #   release_preflight.sh pypi VERSION               PyPI must not have VERSION yet
 #   release_preflight.sh tag VERSION                tag vVERSION must not exist; needs GITHUB_REPOSITORY,
 #                                                   uses GITHUB_TOKEN if set
+#   release_preflight.sh description TEXT           release notes text, see check_description
 #
 # Each check exits non-zero with an ::error:: line when the release would fail later on.
 set -euo pipefail
@@ -95,6 +96,17 @@ check_version() {
     fi
 }
 
+check_description() {
+    # python-publish.yml pastes the description into a double-quoted shell argument of
+    # 'gh release create', which runs after the PyPI upload. These characters would end
+    # the string or be executed there.
+    local text=$1
+    if [[ $text == *[\"\`\$\\]* ]]; then
+        echo "::error::The description contains a double quote, backtick, dollar sign or backslash, which would break the step that creates the GitHub release after the PyPI upload. Leave them out."
+        return 1
+    fi
+}
+
 check_pypi() {
     local version=$1 code
     code=$(http_get "https://pypi.org/pypi/straindesign/${version}/json")
@@ -138,10 +150,11 @@ check_tag() {
 case "${1:-}" in
 anaconda-token) check_anaconda_token "${2:-0}" ;;
 version) check_version "$2" ;;
+description) check_description "${2:-}" ;;
 pypi) check_pypi "$2" ;;
 tag) check_tag "$2" ;;
 *)
-    sed -n '2,12p' "$0"
+    sed -n '2,13p' "$0"
     exit 2
     ;;
 esac
