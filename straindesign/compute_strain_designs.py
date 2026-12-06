@@ -321,6 +321,48 @@ def _follow_renaming(model, renamed, gko_cost, gki_cost, reg_cost):
             {_map_identifiers(k, follow): v for k, v in reg_cost.items()})
 
 
+def _intervention_rules_in_use(model, intervention_rules, gene_kos, use_names, id_prefixed, name_prefixed):
+    """The budgets on groups of interventions, checked, with every key as the computation calls it.
+
+    A key is a reaction ID or, in gene mode, a gene: by its ID or its name, also in the form it
+    had before a digit-leading ID or name was prefixed. A gene goes by its name if the gene
+    pseudoreactions carry names (``use_names``) and by its ID otherwise."""
+    if not intervention_rules:
+        return []
+    by_name = {}
+    for g in (model.genes if gene_kos else []):
+        if g.name:
+            by_name.setdefault(g.name, []).append(g)
+    in_use = []
+    for entry in intervention_rules:
+        if not (isinstance(entry, (tuple, list)) and len(entry) == 2 and isinstance(entry[0], dict)):
+            raise Exception(INTERVENTION_RULES + ' takes pairs (weights, budget) with a dict of weights, not ' + str(entry) + '.')
+        weights, budget = entry
+        try:
+            numbers = np.isfinite([float(budget)] + [float(w) for w in weights.values()]).all()
+        except (TypeError, ValueError):
+            numbers = False
+        if not numbers:
+            raise Exception('Weights and budget of the ' + INTERVENTION_RULES + ' entry ' + str(entry) + ' must be finite numbers.')
+        resolved = {}
+        for key, weight in weights.items():
+            if model.reactions.has_id(key):
+                ident = key
+            else:
+                ref = name_prefixed.get(id_prefixed.get(key, key), id_prefixed.get(key, key))
+                genes = [model.genes.get_by_id(ref)] if gene_kos and model.genes.has_id(ref) else by_name.get(ref, [])
+                if len(genes) != 1:
+                    raise Exception('The ' + INTERVENTION_RULES + ' entry ' + str(entry) + ' names ' + str(key) + ', which is ' +
+                                    ('the name of several genes.' if genes else 'no reaction' +
+                                     (' or gene' if gene_kos else '') + ' of the model.'))
+                ident = (genes[0].name or genes[0].id) if use_names else genes[0].id
+            if ident in resolved:
+                raise Exception('The ' + INTERVENTION_RULES + ' entry ' + str(entry) + ' names ' + str(ident) + ' more than once.')
+            resolved[ident] = float(weight)
+        in_use.append((resolved, float(budget)))
+    return in_use
+
+
 def _join_split_candidates(model, reac_map, candidates):
     """Let an intervention candidate that the GPR extension split stand for both of its parts.
 
@@ -462,6 +504,20 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             cost value (1, by default). Strain designs cannot exceed the max_cost threshold. Individual
             intervention cost factors may be defined through ki_cost, ko_cost, gki_cost, gko_cost and reg_cost.
 
+        intervention_rules (optional (list of tuples)): (Default: None)
+            Rules on which interventions a strain design may combine, in addition to max_cost. Each rule is a
+            pair (weights, budget): weights is a dict that gives a weight to reactions and, in gene mode, genes
+            (by ID or name), and the weights of the interventions a strain design makes among them must sum up
+            to at most budget. The simplest rule is a clique, at most one of a set:
+            intervention_rules=[({'R1': 1, 'R2': 1, 'R3': 1}, 1)]. Negative weights turn a rule around:
+            ({'R1': -1, 'R2': -1, 'R3': -1}, -2) asks for at least two of the three, and ({'R2': 1, 'R1': -1}, 0)
+            admits the intervention on R2 only together with the one on R1. A strain design is then minimal
+            among the sets of interventions that fulfil the modules and the rules: none of its interventions
+            can be left out without violating one of them. An entry that cannot be made (no intervention
+            candidate, or a reaction that cannot carry flux) counts as not made.
+            The reactions and genes named here are not lumped with others by the network compression.
+            Regulatory interventions cannot be named, and all intervention costs must be positive.
+
         max_solutions (optional (int)): (Default: inf)
             The maximum number of MILP solutions that are generated for a strain design problem. The number of returned
             strain designs is usually larger than the number of max_solutions, since a MILP solution is decompressed
@@ -553,7 +609,7 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
     allowed_keys = {
         MODULES, SETUP, SOLVER, MAX_COST, MAX_SOLUTIONS, 'M', 'compress', 'gene_kos', KOCOST, KICOST, GKOCOST, GKICOST, REGCOST,
         SOLUTION_APPROACH, 'advanced', 'use_scenario', T_LIMIT, SEED, MILP_THREADS, 'dump_preprocessed', 'skip_preprocessing_fvas',
-        'dual_tilt'
+        'dual_tilt', INTERVENTION_RULES
     }
     logging.info('Preparing strain design computation.')
     if SETUP in kwargs:
@@ -613,6 +669,7 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             uncmp_gki_cost = dict(value) if isinstance(value, dict) else value
         if key == REGCOST:
             uncmp_reg_cost = dict(value) if isinstance(value, dict) else value
+    id_prefixed, name_prefixed = {}, {}
     if (GKOCOST in kwargs or GKICOST in kwargs or
         ('gene_kos' in kwargs and kwargs['gene_kos'])) and hasattr(model, 'genes') and model.genes:
         kwargs['gene_kos'] = True
@@ -628,6 +685,7 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         if any([True for g in model.genes if g.id[0].isdigit()]):
             logging.warning("Gene IDs must not start with a digit. Inserting prefix 'g' where necessary.")
             prefixed = {g.id: 'g' + g.id for g in model.genes if g.id[0].isdigit()}
+            id_prefixed = prefixed
             rename_genes(model, prefixed)
             uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost = _follow_renaming(model, prefixed, uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost)
         has_gene_names, gene_rename = _gene_references(model,
@@ -638,6 +696,7 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         if has_gene_names and any([True for g in model.genes if g.name[:1].isdigit()]):
             logging.warning("Gene names must not start with a digit. Inserting prefix 'g' where necessary.")
             prefixed = {g.name: 'g' + g.name for g in model.genes if g.name[:1].isdigit()}
+            name_prefixed = prefixed
             for g, v in {g.id: 'g' + g.name for g in model.genes if g.name[:1].isdigit()}.items():
                 model.genes.get_by_id(g).name = v
         if gene_rename:
@@ -677,6 +736,20 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         uncmp_ki_cost = {}
     if REGCOST not in kwargs or not kwargs[REGCOST]:
         uncmp_reg_cost = {}
+    # budgets on groups of interventions, under the identifiers the computation uses
+    orig_intervention_rules = deepcopy(kwargs.get(INTERVENTION_RULES)) or None
+    intervention_rules = _intervention_rules_in_use(model, kwargs.get(INTERVENTION_RULES), kwargs['gene_kos'], has_gene_names, id_prefixed,
+                                                    name_prefixed)
+    intervention_rule_ids = {k for weights, _ in intervention_rules for k in weights}
+    # With weights and budgets that are not negative, a constraint also holds for every subset of
+    # a set of interventions that meets it. A negative weight or budget gives that up: an
+    # intervention can then be what makes a set of interventions admissible.
+    intervention_rules_need_interventions = any(
+        budget < 0 or any(w < 0 for w in weights.values()) for weights, budget in intervention_rules)
+    if intervention_rules:
+        costs = [uncmp_ko_cost, uncmp_ki_cost, uncmp_reg_cost] + ([uncmp_gko_cost, uncmp_gki_cost] if kwargs['gene_kos'] else [])
+        if any(c <= 0.0 for d in costs for c in d.values()):
+            raise Exception(INTERVENTION_RULES + ' cannot be combined with intervention costs that are zero or negative.')
     # check that at most one bilevel module is provided
     bilvl_modules = [i for i,m in enumerate(sd_modules) \
                 if m[MODULE_TYPE] in [OPTKNOCK,ROBUSTKNOCK,OPTCOUPLE,DOUBLEOPT]]
@@ -741,6 +814,8 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
                             'growth optimum with. No strain design exists.')
             setup = {MODEL_ID: orig_model.id, MAX_COST: kwargs[MAX_COST], SOLVER: kwargs[SOLVER]}
             setup.update({MODULES: orig_sd_modules, KOCOST: orig_ko_cost, KICOST: orig_ki_cost, REGCOST: orig_reg_cost})
+            if orig_intervention_rules:
+                setup[INTERVENTION_RULES] = orig_intervention_rules
             if kwargs['gene_kos']:
                 setup.update({GKOCOST: orig_gko_cost, GKICOST: orig_gki_cost})
             return SDSolutions(orig_model, [], INFEASIBLE, setup)
@@ -832,6 +907,10 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             no_par_compress_reacs |= set(uncmp_ko_cost) | set(uncmp_ki_cost)
         no_par_compress_reacs |= _free_par_reacs(uncmp_ko_cost, uncmp_ki_cost)
         no_coupled_compress_reacs |= _free_coupled_reacs(uncmp_ko_cost, uncmp_ki_cost)
+        # A member of a budget group keeps its own binary: in a lump, a budget could not tell
+        # which member a design uses.
+        no_par_compress_reacs |= intervention_rule_ids
+        no_coupled_compress_reacs |= intervention_rule_ids
         cmp_mapReac_1 = compress_model(cmp_model,
                                        no_par_compress_reacs,
                                        propagate_gpr=True,
@@ -871,8 +950,12 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             num_genes = len(cmp_model.genes)
             num_gpr = len([True for r in cmp_model.reactions if r.gene_reaction_rule])
             logging.info('Preprocessing GPR rules (' + str(num_genes) + ' genes, ' + str(num_gpr) + ' gpr rules).')
-            # removing irrelevant genes will also remove essential reactions from the list of knockable genes
-            uncmp_gko_cost = reduce_model_gprs(cmp_model, essential_reacs, uncmp_gki_cost, uncmp_gko_cost)
+            # removing irrelevant genes will also remove essential reactions from the list of knockable genes.
+            # A gene that only serves essential reactions is in no design that could do without it,
+            # but an extra constraint may ask for just such an intervention (the knockout of a gene
+            # together with the knock-in of another one that takes over): then every gene stays.
+            if not intervention_rules_need_interventions:
+                uncmp_gko_cost = reduce_model_gprs(cmp_model, essential_reacs, uncmp_gki_cost, uncmp_gko_cost)
         simplify_model_gprs(cmp_model)
         if compress_gpr and (len(cmp_model.genes) < num_genes or
                              len([True for r in cmp_model.reactions if r.gene_reaction_rule]) < num_gpr):
@@ -921,9 +1004,9 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         no_par_compress_reacs = _collect_no_par_compress_reacs(sd_modules)
         cmp_mapReac_2 = compress_model(
             cmp_model,
-            no_par_compress_reacs | _free_par_reacs(cmp_ko_cost, cmp_ki_cost),
+            no_par_compress_reacs | _free_par_reacs(cmp_ko_cost, cmp_ki_cost) | intervention_rule_ids,
             targetable_rxns=set(cmp_ko_cost) | set(cmp_ki_cost),
-            no_coupled_compress_reacs=_free_coupled_reacs(cmp_ko_cost, cmp_ki_cost),
+            no_coupled_compress_reacs=_free_coupled_reacs(cmp_ko_cost, cmp_ki_cost) | intervention_rule_ids,
         )
         sd_modules = compress_modules(sd_modules, cmp_mapReac_2, cmp_model.reactions.list_attr('id'))
         cmp_ko_cost, cmp_ki_cost, cmp_mapReac_2 = compress_ki_ko_cost(cmp_ko_cost, cmp_ki_cost, cmp_mapReac_2)
@@ -1019,6 +1102,10 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         # unless it pays, so knocking it alone may break the protected region. Leave it to the MILP.
         if cmp_ki_cost:
             size1_mcs_knockable = set()
+        # A single knockout that fulfils the modules may need company to meet an extra constraint,
+        # so it has to stay a candidate. Leave it to the MILP.
+        if intervention_rules_need_interventions:
+            size1_mcs_knockable = set()
         if size1_mcs_knockable:
             cmp_size1_mcs = [{r: -1} for r in size1_mcs_knockable]
             logging.info('  Found ' + str(len(cmp_size1_mcs)) + ' size-1 MCS via SUPPRESS FVA.')
@@ -1057,6 +1144,30 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
     kwargs_milp.update({KOCOST: cmp_ko_cost})
     kwargs_milp.update({KICOST: cmp_ki_cost})
     kwargs_milp.update({'essential_kis': essential_kis})
+    if intervention_rules:
+        for step in cmp_mapReac:
+            for lump, members in step["reac_map_exp"].items():
+                if len(members) > 1 and intervention_rule_ids.intersection(members):
+                    raise Exception('A member of an ' + INTERVENTION_RULES + ' group was lumped by the compression: ' + str(lump))
+        # a reaction or gene the preprocessing removed is in no design
+        present = set(cmp_model.reactions.list_attr('id'))
+        cmp_intervention_rules = [({k: w for k, w in weights.items() if k in present}, budget) for weights, budget in intervention_rules]
+        kwargs_milp.update({INTERVENTION_RULES: cmp_intervention_rules})
+        # the least a constraint can sum up to is reached with every candidate of negative weight
+        candidates = set(cmp_ko_cost) | set(cmp_ki_cost)
+        for (weights, budget), entry in zip(cmp_intervention_rules, orig_intervention_rules):
+            if sum(w for k, w in weights.items() if w < 0 and k in candidates) > budget + 1e-9 * max(1.0, abs(budget)):
+                logging.warning('No set of interventions meets the ' + INTERVENTION_RULES + ' entry ' + str(entry) +
+                                '. No strain design exists.')
+                setup = {MODEL_ID: orig_model.id, MAX_COST: kwargs[MAX_COST], SOLVER: kwargs[SOLVER]}
+                setup.update({MODULES: orig_sd_modules, KOCOST: orig_ko_cost, KICOST: orig_ki_cost, REGCOST: orig_reg_cost})
+                setup[INTERVENTION_RULES] = orig_intervention_rules
+                if kwargs['gene_kos']:
+                    setup.update({GKOCOST: orig_gko_cost, GKICOST: orig_gki_cost})
+                return SDSolutions(orig_model, [], INFEASIBLE, setup)
+        # a single knockout the shortcut found is a design only within every budget; one beyond
+        # a budget can be in no design, so it stays out of the MILP either way
+        cmp_size1_mcs = [s for s in cmp_size1_mcs if all(sum(w.get(r, 0.0) for r in s) <= budget for w, budget in cmp_intervention_rules)]
     logging.info("Finished preprocessing:")
     logging.info("  Model size: " + str(len(cmp_model.reactions)) + " reactions, " + str(len(cmp_model.metabolites)) + " metabolites")
     logging.info("  " + str(len(cmp_ko_cost) + len(cmp_ki_cost) - len(essential_kis)) + " targetable reactions")
@@ -1101,6 +1212,7 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
                     'orig_ko_cost': orig_ko_cost,
                     'orig_ki_cost': orig_ki_cost,
                     'orig_reg_cost': orig_reg_cost,
+                    'orig_intervention_rules': orig_intervention_rules,
                     'gene_kos': kwargs['gene_kos'],
                     'orig_gko_cost': locals().get('orig_gko_cost'),
                     'orig_gki_cost': locals().get('orig_gki_cost'),
@@ -1117,6 +1229,8 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
         # Return early with size-1 MCS only (or empty)
         setup = deepcopy(cmp_sd_solution.sd_setup) if 'cmp_sd_solution' in dir() else {MODEL_ID: orig_model.id}
         setup.update({MODULES: orig_sd_modules, KOCOST: orig_ko_cost, KICOST: orig_ki_cost, REGCOST: orig_reg_cost})
+        if orig_intervention_rules:
+            setup[INTERVENTION_RULES] = orig_intervention_rules
         if kwargs['gene_kos']:
             setup.update({GKOCOST: orig_gko_cost, GKICOST: orig_gki_cost})
         sd = []
@@ -1156,6 +1270,8 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
     # Decompress solutions
     setup = deepcopy(cmp_sd_solution.sd_setup)
     setup.update({MODULES: orig_sd_modules, KOCOST: orig_ko_cost, KICOST: orig_ki_cost, REGCOST: orig_reg_cost})
+    if orig_intervention_rules:
+        setup[INTERVENTION_RULES] = orig_intervention_rules
     if kwargs['gene_kos']:
         setup.update({GKOCOST: orig_gko_cost, GKICOST: orig_gki_cost})
 
@@ -1386,6 +1502,7 @@ def compute_strain_designs_from_preprocessed(dump, seed=None, solver=None, solut
     orig_ko_cost = d['orig_ko_cost']
     orig_ki_cost = d['orig_ki_cost']
     orig_reg_cost = d['orig_reg_cost']
+    orig_intervention_rules = d.get('orig_intervention_rules')
     gene_kos = d['gene_kos']
     orig_gko_cost = d.get('orig_gko_cost')
     orig_gki_cost = d.get('orig_gki_cost')
@@ -1427,6 +1544,8 @@ def compute_strain_designs_from_preprocessed(dump, seed=None, solver=None, solut
 
     setup = deepcopy(cmp_sd_solution.sd_setup)
     setup.update({MODULES: orig_sd_modules, KOCOST: orig_ko_cost, KICOST: orig_ki_cost, REGCOST: orig_reg_cost})
+    if orig_intervention_rules:
+        setup[INTERVENTION_RULES] = orig_intervention_rules
     if gene_kos:
         setup.update({GKOCOST: orig_gko_cost, GKICOST: orig_gki_cost})
 

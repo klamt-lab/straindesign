@@ -82,7 +82,7 @@ jobs:
         run: |
           pip install gurobipy
       - name: Install cplex (pip)
-        if: matrix.package-manager == 'pip' && runner.os != 'macOS' && matrix.python-version != '3.13'
+        if: matrix.package-manager == 'pip' && runner.os != 'macOS'
         run: |
           pip install cplex
       - name: Install scip (pip)
@@ -111,16 +111,18 @@ jobs:
         run: |
           micromamba install anaconda-client conda-build
           conda build conda-recipe/. -c conda-forge --croot ~/conda-bld --output-folder ./build
+      # pyscipopt is named with a lower bound because the solver may otherwise keep the packages
+      # that came with conda-build and settle for an old pyscipopt build that still fits them.
       - name: Install package using conda
         if: matrix.package-manager == 'conda'
         run: |
-          conda install straindesign -c ./build -c conda-forge
+          conda install straindesign "pyscipopt>=6" -c ./build -c conda-forge
       - name: Install gurobi (conda)
         if: matrix.package-manager == 'conda'
         run: |
           micromamba install -c gurobi gurobi
       - name: Install cplex (conda)
-        if: matrix.package-manager == 'conda' && matrix.python-version != '3.13'
+        if: matrix.package-manager == 'conda'
         run: |
           pip install cplex
       - name: Install scip (conda)

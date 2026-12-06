@@ -96,6 +96,8 @@
         
         MAX_COST = 'max_cost'
         
+        INTERVENTION_RULES = 'intervention_rules'
+        
         T_LIMIT = 'time_limit'
         
         SOLUTION_APPROACH = 'solution_approach'
@@ -160,6 +162,7 @@ MODULES = 'sd_modules'
 SETUP = 'sd_setup'
 MAX_SOLUTIONS = 'max_solutions'
 MAX_COST = 'max_cost'
+INTERVENTION_RULES = 'intervention_rules'
 T_LIMIT = 'time_limit'
 SOLUTION_APPROACH = 'solution_approach'
 ANY = 'any'
