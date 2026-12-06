@@ -32,31 +32,6 @@ jobs:
       run: |
         echo "::error::Releases may only be dispatched by VonAlphaBisZulu (dispatched by: ${{ github.actor }})"
         exit 1
-    # Everything below up to the release is irreversible or leaves traces on main, and the upload
-    # to the cnapy channel comes last. Check first what would otherwise fail half-way: the Anaconda
-    # token (it expires and can be revoked), a version PyPI already has, a tag that already exists.
-    - name: Check the Anaconda token, the version on PyPI and the tag
-      env:
-        ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
-        VERSION: ${{ github.event.inputs.version }}
-        GITHUB_TOKEN: ${{ github.token }}
-      run: |
-        code=$(curl -sS -o /tmp/anaconda_user.json -w '%{http_code}' \
-          -H "Authorization: token ${ANACONDA_API_TOKEN}" https://api.anaconda.org/user)
-        if [ "$code" != "200" ]; then
-          echo "anaconda.org answered: $(head -c 300 /tmp/anaconda_user.json)"
-          echo "::error::anaconda.org does not accept the token in the secret ANACONDA_API_TOKEN (HTTP $code). Create a new token for the cnapy channel (anaconda.org, Settings, Access, with read and write access to the API), update the secret and dispatch again. Nothing has been published."
-          exit 1
-        fi
-        code=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/straindesign/${VERSION}/json")
-        if [ "$code" = "200" ]; then
-          echo "::error::PyPI already has straindesign ${VERSION}. A version cannot be uploaded twice: choose the next number."
-          exit 1
-        fi
-        if gh api "repos/${{ github.repository }}/git/ref/tags/v${VERSION}" > /dev/null 2>&1; then
-          echo "::error::The tag v${VERSION} already exists."
-          exit 1
-        fi
     # Checked out over SSH with a write deploy key. The ruleset protecting main
     # requires changes to arrive by pull request and lists DeployKey as a bypass
     # actor, so the version-bump commit can only be pushed with this key. The key
@@ -66,6 +41,20 @@ jobs:
     - uses: actions/checkout@v6
       with:
         ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+    # The push to main, the PyPI upload and the release cannot be undone, and the upload to the
+    # cnapy channel comes last. Check first what would otherwise fail half-way: the Anaconda token
+    # (it expires and can be revoked), the version number, a version PyPI already has, an existing
+    # tag. release-check.yml runs the same script every month.
+    - name: Check the Anaconda token, the version number, PyPI and the tag
+      env:
+        ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
+        VERSION: ${{ github.event.inputs.version }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        bash .github/scripts/release_preflight.sh anaconda-token
+        bash .github/scripts/release_preflight.sh version "$VERSION"
+        bash .github/scripts/release_preflight.sh pypi "$VERSION"
+        bash .github/scripts/release_preflight.sh tag "$VERSION"
     - name: Print version number
       run: echo ${{ github.event.inputs.version }}
     - name: set up Python
