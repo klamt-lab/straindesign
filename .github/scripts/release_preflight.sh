@@ -21,9 +21,10 @@ ANACONDA_API_TOKEN of the environment build_and_publish and run again."
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
-# curl prints 000 when it gets no answer at all
+# curl prints 000 when it gets no answer at all; timeouts, refused connections and 5xx answers
+# are tried again, so that one hiccup of a server does not stop a release
 http_get() {
-    curl -sS --max-time 30 -o "$body" -w '%{http_code}' "$@" || true
+    curl -sS --max-time 30 --retry 3 --retry-delay 3 --retry-connrefused -o "$body" -w '%{http_code}' "$@" || true
 }
 
 check_anaconda_token() {
