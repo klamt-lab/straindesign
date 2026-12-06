@@ -71,9 +71,23 @@ def _model_small_flux_ratio():
     (gU) or without both ways of removing N (gD and gE)."""
     model = Model('small_flux_ratio')
     mets = {m: Metabolite(m, compartment='c') for m in 'NSB'}
-    for rid, stoich, lb, ub, gpr in [('r_n', {'N': 1}, -inf, 0, 'gE'), ('r_d', {'N': -1, 'S': 1}, 0, inf, 'gD'),
-                                     ('r_p', {'N': 1e-6, 'S': -59.91, 'B': 1}, 0, inf, ''), ('r_up', {'S': 1}, 0, inf, 'gU'),
-                                     ('r_bm', {'B': -1}, 0, inf, ''), ('r_b2', {'B': -1, 'S': 3}, 0, inf, 'gB')]:
+    for rid, stoich, lb, ub, gpr in [('r_n', {
+            'N': 1
+    }, -inf, 0, 'gE'), ('r_d', {
+            'N': -1,
+            'S': 1
+    }, 0, inf, 'gD'), ('r_p', {
+            'N': 1e-6,
+            'S': -59.91,
+            'B': 1
+    }, 0, inf, ''), ('r_up', {
+            'S': 1
+    }, 0, inf, 'gU'), ('r_bm', {
+            'B': -1
+    }, 0, inf, ''), ('r_b2', {
+            'B': -1,
+            'S': 3
+    }, 0, inf, 'gB')]:
         reaction = Reaction(rid, lower_bound=lb, upper_bound=ub)
         model.add_reactions([reaction])
         reaction.add_metabolites({mets[m]: v for m, v in stoich.items()})
@@ -158,8 +172,17 @@ def _model_two_routes(genes=('x1', 'x2', 'x3'), names=('', '', '')):
     r_bm stops without the first gene and one of the other two."""
     model = Model('two_routes')
     A, B = Metabolite('A', compartment='c'), Metabolite('B', compartment='c')
-    for rid, stoich, ub, gpr in [('r_s', {A: 1}, 10, ''), ('r1', {A: -1, B: 1}, 1000, genes[0]),
-                                 ('r2', {A: -1, B: 1}, 1000, genes[1] + ' and ' + genes[2]), ('r_bm', {B: -1}, 1000, '')]:
+    for rid, stoich, ub, gpr in [('r_s', {
+            A: 1
+    }, 10, ''), ('r1', {
+            A: -1,
+            B: 1
+    }, 1000, genes[0]), ('r2', {
+            A: -1,
+            B: 1
+    }, 1000, genes[1] + ' and ' + genes[2]), ('r_bm', {
+            B: -1
+    }, 1000, '')]:
         reaction = Reaction(rid, lower_bound=0, upper_bound=ub)
         model.add_reactions([reaction])
         reaction.add_metabolites(stoich)
@@ -171,7 +194,12 @@ def _model_two_routes(genes=('x1', 'x2', 'x3'), names=('', '', '')):
 
 def _gene_mcs(model, **kwargs):
     modules = [sd.SDModule(model, SUPPRESS, constraints='r_bm >= 1')]
-    sol = sd.compute_strain_designs(model, sd_modules=modules, max_cost=3, solution_approach=POPULATE, solver=kwargs.pop('solver', None), **kwargs)
+    sol = sd.compute_strain_designs(model,
+                                    sd_modules=modules,
+                                    max_cost=3,
+                                    solution_approach=POPULATE,
+                                    solver=kwargs.pop('solver', None),
+                                    **kwargs)
     assert sol.status == OPTIMAL
     return sol
 
@@ -222,7 +250,7 @@ def test_regulatory_intervention_on_a_gene_referred_to_by_name():
     """A gene name in reg_cost selects the names as identifiers, like one in gko_cost."""
     sol = _gene_mcs(_model_two_routes(names=('N1', 'N2', 'N3')), gene_kos=True, reg_cost={'N1 <= 0.5': 1.0})
     assert sorted(sorted(k for k, v in d.items() if v) for d in sol.gene_sd) == [['N1', 'N2'], ['N1', 'N3'], ['N1 <= 0.5', 'N2'],
-                                                                              ['N1 <= 0.5', 'N3']]
+                                                                                 ['N1 <= 0.5', 'N3']]
 
 
 def test_gpr_extension_refuses_names_shared_between_genes():
@@ -244,8 +272,12 @@ def test_costs_keyed_by_genes_that_start_with_a_digit(curr_solver, by_name):
     # limiting the first gene does what knocking it out does
     limited = _gene_mcs(_model_two_routes(**kw), gko_cost={k: 1.0 for k in keys}, reg_cost={keys[0] + ' <= 0.5': 1.0}, solver=curr_solver)
     limit = 'g' + keys[0] + ' <= 0.5'
-    assert sorted(sorted(k for k, v in d.items() if v) for d in limited.gene_sd) == sorted(expected + [sorted([limit, 'g' + keys[1]]),
-                                                                                              sorted([limit, 'g' + keys[2]])])
+    assert sorted(
+        sorted(k
+               for k, v in d.items()
+               if v)
+        for d in limited.gene_sd) == sorted(expected +
+                                            [sorted([limit, 'g' + keys[1]]), sorted([limit, 'g' + keys[2]])])
 
 
 def _model_dead_end():
@@ -352,8 +384,23 @@ def _model_product_with_and_without_growth():
     into P alone; r_bm drains B (growth) and r_px drains P."""
     model = Model('product_with_and_without_growth')
     A, B, P = (Metabolite(m, compartment='c') for m in 'ABP')
-    for rid, stoich, ub in [('r_s', {A: 1}, 10), ('r1', {A: -1, B: 1, P: 1}, inf), ('r2', {A: -1, B: 1}, inf), ('r3', {A: -1, P: 1}, inf),
-                            ('r_bm', {B: -1}, inf), ('r_px', {P: -1}, inf)]:
+    for rid, stoich, ub in [('r_s', {
+            A: 1
+    }, 10), ('r1', {
+            A: -1,
+            B: 1,
+            P: 1
+    }, inf), ('r2', {
+            A: -1,
+            B: 1
+    }, inf), ('r3', {
+            A: -1,
+            P: 1
+    }, inf), ('r_bm', {
+            B: -1
+    }, inf), ('r_px', {
+            P: -1
+    }, inf)]:
         reaction = Reaction(rid, lower_bound=0, upper_bound=ub)
         model.add_reactions([reaction])
         reaction.add_metabolites(stoich)
@@ -481,8 +528,18 @@ def test_optimisation_without_candidates_and_without_a_design(curr_solver, appro
 def _model_reversible_reaction_with_a_rule():
     """r_sa supplies A and r_sb supplies B (at most 10 each), r_a and r_b drain them. r_x (gene gX)
     converts A into B and back."""
-    model = _network('reversible_with_rule', [('r_sa', {'A': 1}, 0, 10), ('r_sb', {'B': 1}, 0, 10), ('r_x', {'A': -1, 'B': 1}, -inf, inf),
-                                              ('r_a', {'A': -1}, 0, inf), ('r_b', {'B': -1}, 0, inf)])
+    model = _network('reversible_with_rule', [('r_sa', {
+        'A': 1
+    }, 0, 10), ('r_sb', {
+        'B': 1
+    }, 0, 10), ('r_x', {
+        'A': -1,
+        'B': 1
+    }, -inf, inf), ('r_a', {
+        'A': -1
+    }, 0, inf), ('r_b', {
+        'B': -1
+    }, 0, inf)])
     model.reactions.r_x.gene_reaction_rule = 'gX'
     return model
 
@@ -564,8 +621,18 @@ def test_optknock_module_that_names_a_blocked_reaction(curr_solver, model_weak_c
 def _model_two_supplies():
     """r_s1 (at most 10) and r_s2 (at most 5) supply A. Growth (r_bm) turns A into the product P,
     which r_p exports; r_q drains A unused."""
-    return _network('two_supplies', [('r_s1', {'A': 1}, 0, 10), ('r_s2', {'A': 1}, 0, 5), ('r_bm', {'A': -1, 'P': 1}, 0, inf),
-                                     ('r_p', {'P': -1}, 0, inf), ('r_q', {'A': -1}, 0, inf)])
+    return _network('two_supplies', [('r_s1', {
+        'A': 1
+    }, 0, 10), ('r_s2', {
+        'A': 1
+    }, 0, 5), ('r_bm', {
+        'A': -1,
+        'P': 1
+    }, 0, inf), ('r_p', {
+        'P': -1
+    }, 0, inf), ('r_q', {
+        'A': -1
+    }, 0, inf)])
 
 
 @pytest.mark.parametrize('compress', [False, True])
@@ -576,7 +643,10 @@ def test_populate_moves_on_from_a_wild_type_that_a_rewarded_knockout_dominates(c
     the same pool comes back until the time limit."""
     model = _model_two_supplies()
     kw = dict(sd_modules=[sd.SDModule(model, OPTKNOCK, inner_objective='r_bm', outer_objective='r_p')],
-              ko_cost={'r_s2': -1, 'r_q': 1},
+              ko_cost={
+                  'r_s2': -1,
+                  'r_q': 1
+              },
               max_cost=1,
               compress=compress,
               solver=curr_solver,
@@ -588,9 +658,19 @@ def test_populate_moves_on_from_a_wild_type_that_a_rewarded_knockout_dominates(c
     assert _sets(pop) == _sets(best)
 
 
-@pytest.mark.parametrize('costs, designs', [(dict(ko_cost={'r_s2': 1, 'r_q': 1}), [{'r_q': -1}, {'r_s2': -1}]),
-                                            (dict(ko_cost={'r_q': 1}, ki_cost={'r_s2': 1}), [{'r_q': -1, 'r_s2': 0}, {'r_s2': 1}]),
-                                            (dict(ko_cost={}), [])],
+@pytest.mark.parametrize('costs, designs', [(dict(ko_cost={
+    'r_s2': 1,
+    'r_q': 1
+}), [{
+    'r_q': -1
+}, {
+    'r_s2': -1
+}]), (dict(ko_cost={'r_q': 1}, ki_cost={'r_s2': 1}), [{
+    'r_q': -1,
+    'r_s2': 0
+}, {
+    'r_s2': 1
+}]), (dict(ko_cost={}), [])],
                          ids=['knockouts', 'knockout and addition', 'no candidate'])
 @pytest.mark.parametrize('approach', [ANY, BEST])
 def test_wild_type_that_fails_verification_is_left_behind(curr_solver, monkeypatch, approach, costs, designs):
@@ -627,11 +707,48 @@ def _model_coefficients_of_two():
     # the metabolites go in first: their order is the row order of the MILP, and the rounding
     # error that the test below is about appears with this order
     model.add_metabolites(list(mets.values()))
-    for rid, stoich, lb, ub in [('UP0', {'M0': 1}, 0, 10), ('R0', {'M0': -1, 'M4': 2}, -inf, inf), ('R1', {'M0': 1, 'M4': -2, 'M5': 1}, -inf, inf),
-                                ('R2', {'M2': 1, 'M4': -2, 'M5': -1}, 0, inf), ('R3', {'M1': 1, 'M2': -1, 'M6': 2}, 0, 1000),
-                                ('R4', {'M1': -2, 'M5': 2, 'M6': -1}, 0, inf), ('R5', {'M0': -1, 'M1': 2, 'M4': 1}, 0, inf),
-                                ('R6', {'M2': 2, 'M3': 2, 'M5': -2}, 0, 1000), ('R7', {'M2': -1, 'M4': -2, 'M6': 1}, -inf, inf),
-                                ('EX_P', {'M0': -1}, 0, 10), ('EX1', {'M6': -1}, 0, inf), ('BM', {'M2': -2, 'M4': -1, 'M6': -2}, 0, inf)]:
+    for rid, stoich, lb, ub in [('UP0', {
+            'M0': 1
+    }, 0, 10), ('R0', {
+            'M0': -1,
+            'M4': 2
+    }, -inf, inf), ('R1', {
+            'M0': 1,
+            'M4': -2,
+            'M5': 1
+    }, -inf, inf), ('R2', {
+            'M2': 1,
+            'M4': -2,
+            'M5': -1
+    }, 0, inf), ('R3', {
+            'M1': 1,
+            'M2': -1,
+            'M6': 2
+    }, 0, 1000), ('R4', {
+            'M1': -2,
+            'M5': 2,
+            'M6': -1
+    }, 0, inf), ('R5', {
+            'M0': -1,
+            'M1': 2,
+            'M4': 1
+    }, 0, inf), ('R6', {
+            'M2': 2,
+            'M3': 2,
+            'M5': -2
+    }, 0, 1000), ('R7', {
+            'M2': -1,
+            'M4': -2,
+            'M6': 1
+    }, -inf, inf), ('EX_P', {
+            'M0': -1
+    }, 0, 10), ('EX1', {
+            'M6': -1
+    }, 0, inf), ('BM', {
+            'M2': -2,
+            'M4': -1,
+            'M6': -2
+    }, 0, inf)]:
         reaction = Reaction(rid, lower_bound=lb, upper_bound=ub)
         model.add_reactions([reaction])
         reaction.add_metabolites({mets[m]: v for m, v in stoich.items()})
@@ -665,8 +782,15 @@ def test_cut_sets_behind_a_binary_that_is_integral_up_to_rounding(curr_solver, c
 def test_reaction_candidate_parallel_to_a_reaction_with_a_gene_rule(curr_solver, compress):
     """R1, EX_P and BM drain the same metabolite. R1 and EX_P are reaction candidates (cost 2 each),
     BM is switched by its gene (cost 1). The uptake stops only when all three are off: cost 5."""
-    model = _network('parallel_drains', [('UP0', {'M0': 1}, 0, inf), ('R1', {'M0': -1}, 0, inf), ('EX_P', {'M0': -1}, 0, inf),
-                                         ('BM', {'M0': -1}, 0, inf)])
+    model = _network('parallel_drains', [('UP0', {
+        'M0': 1
+    }, 0, inf), ('R1', {
+        'M0': -1
+    }, 0, inf), ('EX_P', {
+        'M0': -1
+    }, 0, inf), ('BM', {
+        'M0': -1
+    }, 0, inf)])
     model.reactions.BM.gene_reaction_rule = 'g0'
     kw = dict(sd_modules=[sd.SDModule(model, SUPPRESS, constraints=['EX_P - UP0 <= 0', 'UP0 >= 0.5'])],
               gene_kos=True,
@@ -688,7 +812,16 @@ def test_network_in_which_no_reaction_can_carry_flux(curr_solver, compress):
     """Nothing produces M0, so every reaction is blocked and the strain without interventions is
     the only candidate: it is the best design of an optimisation problem, and it cannot empty a
     region that holds the zero flux."""
-    reactions = [('EX_P', {'M0': -1}, 0, 1000), ('BM', {'M0': -1}, 0, 1000), ('R1', {'M0': -1, 'M1': 1}, -1000, 1000), ('EX1', {'M1': -1}, 0, 1000)]
+    reactions = [('EX_P', {
+        'M0': -1
+    }, 0, 1000), ('BM', {
+        'M0': -1
+    }, 0, 1000), ('R1', {
+        'M0': -1,
+        'M1': 1
+    }, -1000, 1000), ('EX1', {
+        'M1': -1
+    }, 0, 1000)]
     model = _network('no_flux', reactions)
     sol = sd.compute_strain_designs(model,
                                     sd_modules=[sd.SDModule(model, OPTKNOCK, inner_objective='BM', outer_objective='EX_P')],
@@ -822,7 +955,11 @@ def test_glpk_milp_whose_bounds_grow_without_limit_in_the_presolver():
         "milp = MILP_LP(c=[1, 0, 0], A_ineq=A, b_ineq=[-1, -1, 1000], lb=[0, 0, 0], ub=[1, float('inf'), float('inf')], vtype='BCC', solver=GLPK)",
         "print('status', milp.solve()[2])"
     ])
-    run = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=120, cwd=os.path.dirname(os.path.dirname(sd.__file__)))
+    run = subprocess.run([sys.executable, '-c', code],
+                         capture_output=True,
+                         text=True,
+                         timeout=120,
+                         cwd=os.path.dirname(os.path.dirname(sd.__file__)))
     assert run.returncode == 0, run.stderr[-300:]
     assert run.stdout.split()[-1] == INFEASIBLE
 

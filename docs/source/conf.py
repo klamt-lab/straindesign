@@ -21,7 +21,7 @@ copyright = "2023, Philipp Schneider"
 author = "Philipp Schneider"
 
 # The full version, including alpha/beta/rc tags
-release = "1.20.0"
+release = "1.21.0"
 
 # -- General configuration ---------------------------------------------------
 

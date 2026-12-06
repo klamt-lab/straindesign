@@ -317,8 +317,13 @@ def _follow_renaming(model, renamed, gko_cost, gki_cost, reg_cost):
     a regulatory constraint that is no reaction ID, follows its gene; without that the caller's
     entries would name no gene any more and nothing would be an intervention candidate."""
     follow = lambda term: term if model.reactions.has_id(term) else renamed.get(term, term)
-    return ({renamed.get(k, k): v for k, v in gko_cost.items()}, {renamed.get(k, k): v for k, v in gki_cost.items()},
-            {_map_identifiers(k, follow): v for k, v in reg_cost.items()})
+    return ({
+        renamed.get(k, k): v for k, v in gko_cost.items()
+    }, {
+        renamed.get(k, k): v for k, v in gki_cost.items()
+    }, {
+        _map_identifiers(k, follow): v for k, v in reg_cost.items()
+    })
 
 
 def _intervention_rules_in_use(model, intervention_rules, gene_kos, use_names, id_prefixed, name_prefixed):
@@ -410,8 +415,8 @@ def _gene_references(model, gene_keys, reg_constraints, all_genes):
     def unusable(names):
         """Why these names cannot serve as identifiers, as text. Empty if all of them can."""
         reasons = []
-        for why, bad in (('shared by several genes', [n for n in names if len(carriers[n]) > 1]),
-                         ('also reaction IDs', [n for n in names if n in reac_ids]),
+        for why, bad in (('shared by several genes', [n for n in names if len(carriers[n]) > 1]), ('also reaction IDs',
+                                                                                                   [n for n in names if n in reac_ids]),
                          ('also IDs of other genes', [n for n in names if n in gene_ids and carriers[n] != [n]])):
             if bad:
                 reasons.append('%d %s (%s%s)' % (len(bad), why, ', '.join(sorted(bad)[:5]), ', ...' if len(bad) > 5 else ''))
@@ -687,7 +692,8 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
             prefixed = {g.id: 'g' + g.id for g in model.genes if g.id[0].isdigit()}
             id_prefixed = prefixed
             rename_genes(model, prefixed)
-            uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost = _follow_renaming(model, prefixed, uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost)
+            uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost = _follow_renaming(model, prefixed, uncmp_gko_cost, uncmp_gki_cost,
+                                                                              uncmp_reg_cost)
         has_gene_names, gene_rename = _gene_references(model,
                                                        list(uncmp_gko_cost) + list(uncmp_gki_cost),
                                                        list(uncmp_reg_cost),
@@ -712,7 +718,8 @@ def compute_strain_designs(model: Model, **kwargs: dict) -> SDSolutions:
                 for k, v in uncmp_reg_cost.items()
             }
         if prefixed:
-            uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost = _follow_renaming(model, prefixed, uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost)
+            uncmp_gko_cost, uncmp_gki_cost, uncmp_reg_cost = _follow_renaming(model, prefixed, uncmp_gko_cost, uncmp_gki_cost,
+                                                                              uncmp_reg_cost)
         if not gko_given:
             if has_gene_names:  # a gene without a name keeps its ID
                 uncmp_gko_cost = {g.name or g.id: 1.0 for g in model.genes}
