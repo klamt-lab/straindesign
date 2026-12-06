@@ -1,0 +1,199 @@
+# Rehearses python-publish.yml without publishing anything: every step of a release that can
+# fail and can run without a push, an upload or a release. Run it before dispatching a release;
+# the monthly run notices an expired Anaconda token between releases.
+
+name: Release check
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number of the planned release (optional)'
+        required: false
+      description:
+        description: 'Description of the planned release (optional)'
+        required: false
+  schedule:
+    # 3rd of every month, 05:17 UTC
+    - cron: '17 5 3 * *'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'conda-recipe/**'
+      - 'pyproject.toml'
+      - 'MANIFEST.in'
+      - '.github/update_version.py'
+      - '.github/style.yapf'
+      - '.github/scripts/**'
+      - '.github/workflows/python-publish.yml'
+      - '.github/workflows/release-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  # The checks that need the secrets of build_and_publish. Never on pull requests: the
+  # environment does not restrict branches, so a pull request could read them.
+  secrets:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: build_and_publish
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+    - name: Check the Anaconda token
+      env:
+        ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
+      # Fail a month ahead of the expiry, so the monthly run catches it in time.
+      run: bash .github/scripts/release_preflight.sh anaconda-token 35
+    - name: Check the version, the description, PyPI and the tag
+      if: inputs.version != ''
+      env:
+        VERSION: ${{ inputs.version }}
+        DESCRIPTION: ${{ inputs.description }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        bash .github/scripts/release_preflight.sh version "$VERSION"
+        bash .github/scripts/release_preflight.sh description "$DESCRIPTION"
+        bash .github/scripts/release_preflight.sh pypi "$VERSION"
+        bash .github/scripts/release_preflight.sh tag "$VERSION"
+    # The release checks out and pushes with this key. A fetch shows that GitHub accepts it for
+    # this repository; whether it may write is only shown by the push of a real release.
+    - name: Check that GitHub accepts the deploy key
+      env:
+        RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      # pipefail: a failed download of GitHub's host keys must not look like a rejected key
+      shell: bash
+      run: |
+        if [ -z "$RELEASE_DEPLOY_KEY" ]; then
+          echo "::error::The secret RELEASE_DEPLOY_KEY is empty or not available to this job."
+          exit 1
+        fi
+        dir=$(mktemp -d)
+        trap 'rm -rf "$dir"' EXIT
+        printf '%s\n' "$RELEASE_DEPLOY_KEY" > "$dir/key"
+        chmod 600 "$dir/key"
+        curl -sSf https://api.github.com/meta \
+          | python3 -c 'import json, sys; [print("github.com", k) for k in json.load(sys.stdin)["ssh_keys"]]' \
+          > "$dir/known_hosts"
+        export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+        if ! git ls-remote "git@github.com:${GITHUB_REPOSITORY}.git" HEAD; then
+          echo "::error::GitHub does not accept the key in RELEASE_DEPLOY_KEY for ${GITHUB_REPOSITORY}. Add its public key as a deploy key with write access (Settings, Deploy keys)."
+          exit 1
+        fi
+    # Same command as the release (the runner's git configuration is thrown away afterwards).
+    - name: retrieve name and E-Mail configuration
+      env:
+        NAME_GITHUB: ${{ secrets.NAME_GITHUB }}
+        MAIL_GITHUB: ${{ secrets.MAIL_GITHUB }}
+      # Unquoted like in the release, which pastes the secrets into the command line.
+      run: |
+        # shellcheck disable=SC2086
+        git config --global user.name $NAME_GITHUB
+        # shellcheck disable=SC2086
+        git config --global user.email $MAIL_GITHUB
+
+  # The deploy job of python-publish.yml up to the push, on the runner's copy of the repository.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+    - name: set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.x'
+    - name: Check the version number
+      if: inputs.version != ''
+      env:
+        VERSION: ${{ inputs.version }}
+      run: bash .github/scripts/release_preflight.sh version "$VERSION"
+    # Without a version, bump to the current one plus .dev0, so the replacement is exercised.
+    - name: update version number
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        if [ -z "$VERSION" ]; then
+          VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])').dev0"
+        fi
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+        python ./.github/update_version.py pyproject.toml "$VERSION"
+        python ./.github/update_version.py conda-recipe/meta.yaml "$VERSION"
+        python ./.github/update_version.py docs/source/conf.py "$VERSION"
+    - name: install yapf
+      run: |
+        python -m pip install --upgrade pip
+        pip install yapf
+    - name: format repository with yapf in google-python format
+      run: yapf -i -r --style ./.github/style.yapf .
+    # The release commits whatever yapf changes, so code that CI never tested would be published.
+    - name: Show what the version-bump commit would contain
+      run: |
+        git diff --stat
+        changed=$(git diff --name-only -- . ':!pyproject.toml' ':!conda-recipe/meta.yaml' ':!docs/source/conf.py' | tr '\n' ' ')
+        if [ -n "$changed" ]; then
+          echo "::warning::yapf would reformat files the release then commits untested: $changed"
+        fi
+    - name: Install build and twine
+      run: |
+        pip install --upgrade build twine
+    - name: Clean PyPi build directories
+      run: rm -rf dist
+    - name: Build for PyPi
+      run: |
+        python -m build
+    - name: Check the built distributions
+      run: |
+        twine check dist/*
+    # The release first imports the package in the conda test, after the PyPI upload.
+    - name: Install the wheel and import it
+      run: |
+        python -m venv "$RUNNER_TEMP/wheel-venv"
+        "$RUNNER_TEMP/wheel-venv/bin/pip" install dist/*.whl
+        "$RUNNER_TEMP/wheel-venv/bin/python" -c 'import straindesign'
+    - name: stage and commit changed files, without pushing
+      run: |
+        git status
+        git add .
+        git -c user.name=release-check -c user.email=release-check@invalid commit -q -m "updated version number" --allow-empty
+        git show --stat HEAD
+        git archive --format=tar -o "$RUNNER_TEMP/release-tree.tar" HEAD
+    - uses: actions/upload-artifact@v7
+      with:
+        name: release-tree
+        path: ${{ runner.temp }}/release-tree.tar
+        retention-days: 3
+
+  # The conda job of python-publish.yml without the upload, on the tree the release would tag.
+  conda:
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -l {0}
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-tree
+        path: ${{ runner.temp }}
+    - name: Unpack the release tree
+      run: tar -xf "$RUNNER_TEMP/release-tree.tar" -C "$GITHUB_WORKSPACE"
+    - name: Set up conda-build and anaconda-client with Micromamba
+      uses: mamba-org/setup-micromamba@v3
+      with:
+        environment-name: straindesign
+        micromamba-version: latest
+        create-args: >-
+          python=3.12
+          anaconda-client
+          conda-build
+        post-cleanup: 'none'
+    - name: Build on Anaconda (no upload)
+      run: |
+        conda build conda-recipe/. -c conda-forge --croot ~/conda-bld
+        ls -l ~/conda-bld/noarch/straindesign*
+        anaconda --version
+        anaconda upload --help > /dev/null
