@@ -148,10 +148,24 @@ jobs:
     - name: Check the built distributions
       run: |
         twine check dist/*
+    # The newest Python the classifiers claim. The build uses '3.x' as the release does, which
+    # can be newer than any version the dependencies have wheels for: pip then builds swiglpk
+    # from source and wants GLPK's headers. The import test is about the wheel, not about the
+    # newest interpreter.
+    - name: Newest supported Python
+      id: newest-python
+      run: |
+        V="$(python -c "import tomllib; c = tomllib.load(open('pyproject.toml', 'rb'))['project']['classifiers']; v = [x.split()[-1] for x in c if x.startswith('Programming Language :: Python :: 3.')]; print(max(v, key=lambda s: int(s.split('.')[1])))")"
+        echo "version=$V" >> "$GITHUB_OUTPUT"
+        echo "The import test runs on Python $V."
+    - uses: actions/setup-python@v6
+      id: import-python
+      with:
+        python-version: ${{ steps.newest-python.outputs.version }}
     # The release first imports the package in the conda test, after the PyPI upload.
     - name: Install the wheel and import it
       run: |
-        python -m venv "$RUNNER_TEMP/wheel-venv"
+        "${{ steps.import-python.outputs.python-path }}" -m venv "$RUNNER_TEMP/wheel-venv"
         "$RUNNER_TEMP/wheel-venv/bin/pip" install dist/*.whl
         "$RUNNER_TEMP/wheel-venv/bin/python" -c 'import straindesign'
     - name: stage and commit changed files, without pushing
