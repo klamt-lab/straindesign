@@ -258,6 +258,8 @@ class SCIP_MILP(pso.Model):
         # set parameters
         self.max_tlim = self.getParam('limits/time')
         if 'B' in vtype or 'I' in vtype:
+            # the emphasis resets the seed shift and the thread counts, so it comes first
+            self.setEmphasis(0)
             if seed is None:
                 # seed = randint(0, 2**31 - 1)
                 seed = int(random.randint(2**16 - 1))
@@ -266,7 +268,6 @@ class SCIP_MILP(pso.Model):
             if milp_threads is not None:
                 self.setParam('parallel/maxnthreads', milp_threads)
                 self.setParam('parallel/minnthreads', milp_threads)
-            self.setEmphasis(0)
             # self.setParam('numerics/feastol', 1e-9)
             # self.setParam('numerics/dualfeastol', 1e-9)
             # self.setParam('constraints/indicator/forcerestart',True)
