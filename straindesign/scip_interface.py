@@ -452,13 +452,16 @@ class SCIP_MILP(pso.Model):
                 # SoPlex may give up on an LP somewhere in the tree. The problem is unchanged, so the tree is
                 # run again on another search path (its candidates and cuts are discarded) before the
                 # enumeration is given up.
+                # Only errors that SCIP reports are retried, and a retry gets the time that is left.
                 shift = self.getParam('randomization/randomseedshift')
+                endtime = t.time() + self.getParam('limits/time')
                 for attempt in range(LEVEL_TREE_ATTEMPTS):
                     try:
                         self.optimize()
                         break
                     except Exception as e:
-                        if attempt == LEVEL_TREE_ATTEMPTS - 1:
+                        left = endtime - t.time()
+                        if attempt == LEVEL_TREE_ATTEMPTS - 1 or not str(e).startswith('SCIP:') or left <= 0:
                             self.setParam('randomization/randomseedshift', shift)
                             raise
                         logging.warning('  SCIP level tree failed (%s), retrying with another search path (attempt %d of %d).' %
@@ -466,6 +469,7 @@ class SCIP_MILP(pso.Model):
                         self._sd_cb.reset()
                         self.freeTransform()
                         self.setParam('randomization/randomseedshift', shift + attempt + 1)
+                        self.set_time_limit(left)
                 if attempt:
                     self.setParam('randomization/randomseedshift', shift)
                 status = self.getStatus()
