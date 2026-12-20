@@ -27,6 +27,9 @@ import time as t
 import logging
 from builtins import sum as builtins_sum
 
+# runs of a cost level's search tree before an LP error ends the enumeration
+LEVEL_TREE_ATTEMPTS = 3
+
 
 class _ScipRejectRecorder(pso.Conshdlr):
     """Enumerate one cost level in a single tree.
@@ -446,7 +449,29 @@ class SCIP_MILP(pso.Model):
                 # certificate is the tree ending infeasible, so they must be off
                 self.setBoolParam('misc/allowstrongdualreds', False)
                 self.setBoolParam('misc/allowweakdualreds', False)
-                self.optimize()
+                # SoPlex may give up on an LP somewhere in the tree. The problem is unchanged, so the tree is
+                # run again on another search path (its candidates and cuts are discarded) before the
+                # enumeration is given up.
+                # Only errors that SCIP reports are retried, and a retry gets the time that is left.
+                shift = self.getParam('randomization/randomseedshift')
+                endtime = t.time() + self.getParam('limits/time')
+                for attempt in range(LEVEL_TREE_ATTEMPTS):
+                    try:
+                        self.optimize()
+                        break
+                    except Exception as e:
+                        left = endtime - t.time()
+                        if attempt == LEVEL_TREE_ATTEMPTS - 1 or not str(e).startswith('SCIP:') or left <= 0:
+                            self.setParam('randomization/randomseedshift', shift)
+                            raise
+                        logging.warning('  SCIP level tree failed (%s), retrying with another search path (attempt %d of %d).' %
+                                        (e, attempt + 2, LEVEL_TREE_ATTEMPTS))
+                        self._sd_cb.reset()
+                        self.freeTransform()
+                        self.setParam('randomization/randomseedshift', shift + attempt + 1)
+                        self.set_time_limit(left)
+                if attempt:
+                    self.setParam('randomization/randomseedshift', shift)
                 status = self.getStatus()
                 self._pool_exhausted = status == 'infeasible'
                 logging.debug('  SCIP level tree: %d candidates, status %s' % (len(self._sd_cb.sols), status))
